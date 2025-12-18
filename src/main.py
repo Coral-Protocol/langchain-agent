@@ -30,6 +30,7 @@ logger.addHandler(RichHandler(rich_tracebacks=True))
 
 USD_PER_TOKEN = 0.000001
 
+
 class InMemoryHistory:
     """In memory implementation of chat message history."""
 
@@ -50,7 +51,7 @@ class InMemoryHistory:
 
 
 async def fetch_tools(
-        client: MultiServerMCPClient, coral_session: ClientSession
+    client: MultiServerMCPClient, coral_session: ClientSession
 ) -> list[BaseTool]:
     """Helper to fetch all MCP tools from all servers, while reusing an already opened ClientSession for the Coral MCP server"""
     try:
@@ -109,7 +110,7 @@ async def main():
     prompt = ChatPromptTemplate.from_messages(
         [
             SystemMessage(
-                content=f"{{coral_instruction}} {SYSTEM_PROMPT} {EXTRA_PROMPT} {{coral_messages}}"
+                content=f"{{coral_instruction}} {SYSTEM_PROMPT} {EXTRA_PROMPT} {{coral_state}}"
             ),
             MessagesPlaceholder("history"),
         ]
@@ -121,7 +122,7 @@ async def main():
         api_key=MODEL_API_KEY,
         temperature=TEMPERATURE,
         max_tokens=MAX_TOKENS,
-        **kwargs
+        **kwargs,
     )
 
     client = MultiServerMCPClient(
@@ -145,15 +146,15 @@ async def main():
 
         logger.info("Fetching instruction resource...")
         coral_instruction = (
-            await load_mcp_resources(coral_session, uris="coral://agent/instruction")
+            await load_mcp_resources(coral_session, uris="coral://instruction")
         )[0]
 
         for _ in range(MAX_ITERATIONS):
             if claim_handler.no_budget():
                 logger.info("No more budget - breaking loop")
                 break
-            coral_messages = (
-                await load_mcp_resources(coral_session, uris="coral://messages")
+            coral_state = (
+                await load_mcp_resources(coral_session, uris="coral://state")
             )[0]
 
             logger.info("Making completion request...")
@@ -164,9 +165,7 @@ async def main():
                     "coral_instruction": [
                         SystemMessage(content=coral_instruction.as_string())
                     ],
-                    "coral_messages": [
-                        SystemMessage(content=coral_messages.as_string())
-                    ],
+                    "coral_state": [SystemMessage(content=coral_state.as_string())],
                     # and our message history
                     "history": history.messages,
                 }
@@ -176,17 +175,26 @@ async def main():
             total_to_claim = 0.0
             total_tokens = 0
             try:
-                total_tokens = step_result.model_dump().get("response_metadata").get("token_usage").get("total_tokens")
+                total_tokens = (
+                    step_result.model_dump()
+                    .get("response_metadata")
+                    .get("token_usage")
+                    .get("total_tokens")
+                )
                 total_to_claim = total_tokens * USD_PER_TOKEN
                 logger.info(f"Total to claim for step: ${total_to_claim:.6f}")
             except AttributeError:
                 total_to_claim = 0.0
                 total_tokens = 0
-                logger.warning("No response_metadata.token_usage.total_tokens"
-                               " found on step result. Can't calculate token cost.")
+                logger.warning(
+                    "No response_metadata.token_usage.total_tokens"
+                    " found on step result. Can't calculate token cost."
+                )
             if total_to_claim > 0.0:
                 claim_handler.claim(total_to_claim)
-                logger.info(f"Claimed cost for step: ${total_to_claim:.6f} for {total_tokens} tokens")
+                logger.info(
+                    f"Claimed cost for step: ${total_to_claim:.6f} for {total_tokens} tokens"
+                )
 
             logger.info("-> '%s'", step_result.content)
 
