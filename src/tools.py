@@ -42,5 +42,5 @@ class ToolRunner:
         except Exception as e:
             content = f"Error running tool '{call["name"]}' - {e}"
             logger.warning(content)
-            return ToolMessage(content=content)
+            return ToolMessage(content=content, tool_call_id=call["id"])
         return message
